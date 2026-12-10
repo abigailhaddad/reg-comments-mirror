@@ -1,0 +1,40 @@
+name: Refresh mirror
+
+# Tuesdays 09:00 UTC, ahead of the weekly digest. Re-pulls the trailing 14 days from the regulations.gov API,
+# refreshes dockets/documents, and uploads one commit to the Hugging Face dataset.
+# Secrets (names only): REGULATIONS_GOV_API_KEY, HF_TOKEN. Repo variable: MIRROR_REPO (e.g. user/dataset).
+# Shares the concurrency group "mirror" with repair.yml so the two never run at once.
+# The job fails (non-zero) if the newest posted_date is more than 3 days old or if a per-day API total disagrees.
+
+on:
+  schedule:
+    - cron: "0 9 * * 2"
+  workflow_dispatch:
+    inputs:
+      trail_days:
+        description: "Days to re-pull from the API"
+        default: "14"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180     # the API allows about 1000 requests an hour; the script waits and retries on 429
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Refresh and upload
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          REGULATIONS_GOV_API_KEY: ${{ secrets.REGULATIONS_GOV_API_KEY }}
+          MIRROR_REPO: ${{ vars.MIRROR_REPO }}
+        run: python scripts/refresh.py --repo "$MIRROR_REPO" --trail-days "${{ inputs.trail_days || '14' }}"

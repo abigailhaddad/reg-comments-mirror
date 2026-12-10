@@ -1,0 +1,48 @@
+name: Repair history
+
+# Closes gaps between the mirror and regulations.gov, newest periods first. Each run: download state from the Hugging Face
+# dataset (state/), pull API id lists for up to about 5h20m at no more than 850 requests an hour, upload validated checkpoint
+# commits plus the updated state, then (if work remains) start itself again. A cron fallback every 6 hours restarts it if the chain
+# is ever broken. When the queue is empty a run exits quickly with nothing to do.
+#
+# Secrets (names only): REGULATIONS_GOV_API_KEY, HF_TOKEN. Repository variable: MIRROR_REPO (user/dataset).
+# Shares the concurrency group "mirror" with refresh.yml so the two never run at once.
+# The run fails (non-zero, so you get a notification) if it makes no progress while work remains or if a tranche fails validation.
+
+on:
+  schedule:
+    - cron: "30 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: mirror
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - id: run
+        name: Repair run
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          REGULATIONS_GOV_API_KEY: ${{ secrets.REGULATIONS_GOV_API_KEY }}
+          MIRROR_REPO: ${{ vars.MIRROR_REPO }}
+          REG_MAX_PER_HOUR: "850"
+          PYTHONUNBUFFERED: "1"
+        run: python scripts/repair.py --repo "$MIRROR_REPO" --run-minutes 320
+      - name: Start the next run if work remains
+        if: steps.run.outputs.remaining == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run repair.yml --repo "$GITHUB_REPOSITORY"
