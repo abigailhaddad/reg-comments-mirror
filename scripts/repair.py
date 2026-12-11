@@ -32,7 +32,7 @@ hf = HfApi()
 def say(*x): print(time.strftime("%H:%M:%S"), *x, flush=True)
 
 def fetch(path, required=False):
-    try: shutil.copy(hf_hub_download(a.repo, path, repo_type="dataset"), f"{W}/{path}"); return True
+    try: shutil.copyfile(hf_hub_download(a.repo, path, repo_type="dataset"), f"{W}/{path}"); return True
     except Exception as e:
         if required: raise
         return False
@@ -123,6 +123,7 @@ def pull(ym, ag):
 
 def save_state_files():
     json.dump(progress, open(f"{W}/state/progress.json", "w"), indent=1)
+    if os.path.exists(f"{W}/state/pending.tar.gz"): os.remove(f"{W}/state/pending.tar.gz")
     with tarfile.open(f"{W}/state/pending.tar.gz", "w:gz") as t:
         for f in sorted(glob.glob(f"{pend_dir}/*.json")): t.add(f, arcname=os.path.basename(f))
 

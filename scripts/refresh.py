@@ -26,7 +26,7 @@ if not os.environ.get("HF_TOKEN") and not a.no_upload:
 work = a.workdir or tempfile.mkdtemp(prefix="mirror_")
 os.makedirs(work, exist_ok=True)
 for n in ("comments", "dockets", "documents"):
-    shutil.copy(hf_hub_download(a.repo, f"{n}.parquet", repo_type="dataset"), f"{work}/{n}.parquet")
+    shutil.copyfile(hf_hub_download(a.repo, f"{n}.parquet", repo_type="dataset"), f"{work}/{n}.parquet")
 con = duckdb.connect()
 before = con.sql(f"select count(*) from '{work}/comments.parquet'").fetchone()[0]
 subprocess.run([sys.executable, "-I", f"{HERE}/update_from_api.py", "--mirror", work, "--trail-days", str(a.trail_days)], check=True)
