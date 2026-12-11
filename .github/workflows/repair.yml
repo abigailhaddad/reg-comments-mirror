@@ -3,7 +3,7 @@ name: Repair history
 # Closes gaps between the mirror and regulations.gov, newest periods first. Each run: download state from the Hugging Face
 # dataset (state/), pull API id lists for up to about 5h20m at no more than 850 requests an hour, upload validated checkpoint
 # commits plus the updated state, then (if work remains) start itself again. A cron fallback every 6 hours restarts it if the chain
-# is ever broken. When the queue is empty a run exits quickly with nothing to do.
+# is ever broken (never on Tuesday UTC, so a queued cron run cannot replace a queued weekly refresh). When the queue is empty a run exits quickly with nothing to do.
 #
 # Secrets (names only): REGULATIONS_GOV_API_KEY, HF_TOKEN. Repository variable: MIRROR_REPO (user/dataset).
 # Starts itself again only when no refresh.yml run is queued or running (refresh.yml restarts this chain when it finishes).
@@ -12,7 +12,7 @@ name: Repair history
 
 on:
   schedule:
-    - cron: "30 */6 * * *"
+    - cron: "30 */6 * * 0,1,3,4,5,6"
   workflow_dispatch:
 
 permissions:
