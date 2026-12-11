@@ -18,7 +18,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--repo", required=True); ap.add_argument("--run-minutes", type=float, default=320)
 ap.add_argument("--reserve-minutes", type=float, default=40, help="kept free at the end for apply, validate and upload")
 ap.add_argument("--workdir"); ap.add_argument("--no-upload", action="store_true"); ap.add_argument("--only-months", nargs="*")
-ap.add_argument("--tranche-years", type=int, default=2); ap.add_argument("--detail-sample", type=int, default=20)
+ap.add_argument("--tranche-years", type=int, default=2); ap.add_argument("--min-gap", type=int, default=25, help="agency-months where the mirror is SHORT of the API by fewer comments than this are left alone (and expected by the validation)"); ap.add_argument("--detail-sample", type=int, default=20)
 a = ap.parse_args()
 T0 = time.time()
 os.environ.setdefault("REG_MAX_PER_HOUR", "850")
@@ -76,8 +76,16 @@ maxy = max(int(m[:4]) for m in months)
 tr_of = lambda ym: (maxy - int(ym[:4])) // a.tranche_years
 cases = [(k, abs(mine.get(k, 0) - api.get(k, 0))) for k in set(mine) | set(api)
          if mine.get(k, 0) != api.get(k, 0) and k[0] < cur_month and (not a.only_months or k[0] in a.only_months)]
+# short-side gaps under --min-gap are left alone (3% of the missing comments cost a third of the calls); the validation is told
+# to expect them. Gaps where the mirror has extra rows are always repaired (the flagged records live there).
+skipped = {f"{ym}|{ag}": mine.get((ym, ag), 0) - api.get((ym, ag), 0) for (ym, ag), d in cases
+           if api.get((ym, ag), 0) > mine.get((ym, ag), 0) and d < a.min_gap}
+cases = [c for c in cases if f"{c[0][0]}|{c[0][1]}" not in skipped]
+json.dump(skipped, open(f"{W}/state/skipped.json", "w"))
+say(f"{len(skipped)} short agency-months under {a.min_gap} comments left alone ({-sum(skipped.values())} comments)")
 cases.sort(key=lambda c: (tr_of(c[0][0]), -c[1]))
-tranches = sorted({tr_of(c[0][0]) for c in cases})
+shortfall = lambda t: sum(d for k, d in cases if tr_of(k[0]) == t)
+tranches = sorted({tr_of(c[0][0]) for c in cases}, key=lambda t: (-shortfall(t), t))   # the tranche with the most missing comments first
 say(f"run {progress['runs']}: {len(cases)} differing agency-months, {len(done)} done, {len(pending_keys())} pulled-not-applied, tranches {tranches}")
 
 ID = re.compile(r"^(.+)-\d+$")
@@ -152,7 +160,7 @@ def checkpoint(t):
     py = [sys.executable, "-I"]
     subprocess.run(py + [f"{HERE}/gap_apply.py", "--mirror", W, "--out", nxt, "--from-year", str(yrs[0]), "--to-year", str(yrs[-1]), "--tag", tag,
                          "--pull-dir", pend_dir, "--changes-out", f"{W}/state/reports/changes_{tag}.csv"], check=True)
-    vcmd = py + [f"{HERE}/gap_validate.py", "--mirror", nxt, "--from-year", str(yrs[0]), "--to-year", str(yrs[-1]), "--tag", tag, "--out-dir", f"{W}/state/reports"]
+    vcmd = py + [f"{HERE}/gap_validate.py", "--skipped", f"{W}/state/skipped.json", "--mirror", nxt, "--from-year", str(yrs[0]), "--to-year", str(yrs[-1]), "--tag", tag, "--out-dir", f"{W}/state/reports"]
     if a.only_months: vcmd += ["--months"] + a.only_months
     subprocess.run(vcmd, check=True)
     v = json.load(open(f"{W}/state/reports/gap_validate_{tag}.json"))
