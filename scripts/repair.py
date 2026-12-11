@@ -179,6 +179,7 @@ def checkpoint(t):
 completed_this_run = 0
 pull_deadline = T0 + (a.run_minutes - a.reserve_minutes) * 60
 checkpoints = 0
+pull_failed = False
 for t in tranches:
     if f"t{t}" in progress.get("skip", []): continue
     tcases = [(k, d) for k, d in cases if tr_of(k[0]) == t]
@@ -187,9 +188,16 @@ for t in tranches:
         if kk in done or kk in pending_keys(): continue
         est = (max(mine.get((ym, ag), 0), api.get((ym, ag), 0)) / 250 * 1.3 + 25) * 3600 / float(os.environ["REG_MAX_PER_HOUR"])
         if time.time() + est > pull_deadline: continue          # does not fit in this run; a later run starts with a full budget
-        res = pull(ym, ag)
+        try:
+            res = pull(ym, ag)
+        except Exception as e:   # one failed pull must not lose the run's other pulls: stop pulling, still upload the state
+            say(f"PULL FAILED for {ym} {ag}: {type(e).__name__}: {e}; keeping the {completed_this_run} pulled so far")
+            pull_failed = True
+            break
         json.dump(res, open(f"{pend_dir}/{kk}.json", "w")); completed_this_run += 1
         if completed_this_run % 5 == 0: say(f"{completed_this_run} agency-months pulled this run; {regapi.calls()} API calls; last {ym} {ag} added {len(res['added'])} flagged {len(res['flagged'])}")
+    if pull_failed:
+        break
     if all(key(*k) in done or key(*k) in pending_keys() for k, _ in tcases):
         if any(h.startswith(f"tranche{t}_") for h in progress["held"]):
             say(f"tranche {t} is held after a failed validation; not re-checked until reviewed (remove it from held in state/progress.json to retry)")
@@ -209,6 +217,8 @@ else:
 say("summary", progress["last_run"], "remaining" if remaining else "queue empty", "held:", list(progress["held"]))
 if os.environ.get("GITHUB_OUTPUT"):
     with open(os.environ["GITHUB_OUTPUT"], "a") as fh: fh.write(f"remaining={'true' if remaining else 'false'}\n")
+if pull_failed and completed_this_run == 0:
+    sys.exit("a pull failed before any progress this run")
 if remaining and completed_this_run == 0 and checkpoints == 0:
     sys.exit("NO PROGRESS this run while work remains")
 if progress["held"]:

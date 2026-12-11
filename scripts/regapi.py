@@ -44,7 +44,7 @@ def get(path: str, params: dict, key: str | None = None, retries: int = 6) -> tu
                     time.sleep(30)
                 return json.load(r), hdr
         except urllib.error.HTTPError as e:
-            if e.code in (429, 500, 502, 503, 504):
+            if e.code in (405, 429, 500, 502, 503, 504):   # 405 came back once from the API gateway mid-run: treat as transient
                 wait = int(e.headers.get("Retry-After", 0) or 0) or min(600, 20 * 2 ** attempt)
                 print(f"HTTP {e.code}; waiting {wait}s", flush=True)
                 time.sleep(wait)
