@@ -19,7 +19,7 @@ Dates are ISO strings as returned by the API (for example `2026-11-01T04:00:00Z`
 - **`repair.yml`**: resumable history repair. State (progress, API count cache, results pulled but not yet applied) is stored in the dataset repo under `state/`, so runs can be chained on ephemeral runners. Each run pulls API id lists for the agency-months where the mirror and the API disagree (newest two-year span first, biggest difference first), at no more than 850 requests an hour. When a whole span is pulled it adds missing ids, takes the API's value where a record's date or agency differs, flags rows the API no longer returns, validates the result against fresh API totals, and uploads one checkpoint commit. A span that fails validation is not uploaded, and the run fails. The workflow starts itself again while work remains (cron every 6 hours as a fallback) and does nothing once the queue is empty.
 - **`refresh.yml`**: weekly refresh. Re-pulls the trailing 14 days from the API, refreshes dockets and documents, and uploads one commit. It fails if the newest `posted_date` is more than 3 days old, if a per-day API total disagrees with the ids collected, if ids are duplicated, or if the row count falls.
 
-Both share one concurrency group so they never run at the same time.
+Both share one concurrency group so they never run at the same time. Because a group keeps only one pending run, the repair workflow does not restart itself while a refresh is queued or running; the refresh starts the repair workflow again when it finishes, and the repair cron is a further fallback.
 
 ## Setup
 

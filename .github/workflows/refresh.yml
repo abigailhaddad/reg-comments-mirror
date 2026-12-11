@@ -4,6 +4,7 @@ name: Refresh mirror
 # refreshes dockets/documents, and uploads one commit to the Hugging Face dataset.
 # Secrets (names only): REGULATIONS_GOV_API_KEY, HF_TOKEN. Repo variable: MIRROR_REPO (e.g. user/dataset).
 # Shares the concurrency group "mirror" with repair.yml so the two never run at once.
+# When it finishes it starts repair.yml, so the repair chain resumes after a refresh (also on manual dispatch).
 # The job fails (non-zero) if the newest posted_date is more than 3 days old or if a per-day API total disagrees.
 
 on:
@@ -17,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: mirror
@@ -38,3 +40,10 @@ jobs:
           REGULATIONS_GOV_API_KEY: ${{ secrets.REGULATIONS_GOV_API_KEY }}
           MIRROR_REPO: ${{ vars.MIRROR_REPO }}
         run: python scripts/refresh.py --repo "$MIRROR_REPO" --trail-days "${{ inputs.trail_days || '14' }}"
+      - name: Resume the repair chain
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # repair.yml is a quick no-op when its queue is empty, so it is always safe to start it here.
+          gh workflow run repair.yml --repo "$GITHUB_REPOSITORY"
