@@ -167,6 +167,10 @@ def checkpoint(t):
     if v["unexplained"]:
         progress["held"][tag] = {"unexplained": v["unexplained"], "run": progress["runs"]}
         say(f"TRANCHE {tag} FAILED VALIDATION ({v['unexplained']} unexplained differences): not uploaded; see state/reports/gap_validate_{tag}.csv")
+        # The CSV only exists on this runner, so put the rows themselves in the log.
+        import csv as _csv
+        for r in _csv.DictReader(open(f"{W}/state/reports/gap_validate_{tag}.csv")):
+            if r["reason"] == "UNEXPLAINED": say(f"  UNEXPLAINED {r['level']} {r['id']}: mirror(minus flagged) {r['mirror_minus_flagged']} vs API {r['api']}, diff {r['diff']}, boundary-day rows {r['boundary_day_rows']}")
         return False
     applied = set(json.load(open(f"{nxt}/applied_files.json")))
     for f in applied: os.remove(f)
