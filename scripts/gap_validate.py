@@ -20,6 +20,15 @@ con = duckdb.connect(); M = f"{a.mirror}/comments.parquet"; F = f"{a.mirror}/not
 con.sql(f"create view c as select comment_id, docket_id, agency_code, substr(posted_date,1,10) d from '{M}'")
 con.sql(f"create view fl as select comment_id, docket_id, month, api_detail_status st from '{F}'") if os.path.exists(F) else con.sql("create view fl as select ''::varchar comment_id, ''::varchar docket_id, ''::varchar month, ''::varchar st where false")
 bad = "(st = 'api_record_404' or st like 'unsampled%')"
+# The month still open (today's) is compared only up to the newest date the mirror holds: the mirror is refreshed weekly, so
+# whatever was posted since is legitimately absent (2026-12: 31,529 comments posted 10 Dec or later made the tranche fail with
+# "UNEXPLAINED"). Applied only while the mirror is recent (<= MAX_LAG_DAYS old), so a missed refresh still shows up as UNEXPLAINED
+# instead of being clamped away. Closed months are never clamped.
+MAX_LAG_DAYS = 10
+_mx = con.sql("select max(d) from c").fetchone()[0]
+CAP = _mx if _mx and date.fromisoformat(_mx) >= date.today() - timedelta(days=MAX_LAG_DAYS) else None
+def cap_hi(hi):  # clamp a range end to the mirror's newest date, only when the range reaches today
+    return CAP if CAP and hi >= date.today().isoformat() and CAP < hi else hi
 lo_all, hi_all = f"{a.from_year}-01-01", f"{a.to_year}-12-31"
 if a.months:
     ms = sorted(a.months); lo_all = ms[0] + "-01"; hi_all = ms[-1] + "-" + str(calendar.monthrange(int(ms[-1][:4]), int(ms[-1][5:]))[1]).zfill(2)
@@ -32,17 +41,20 @@ for y in range(a.from_year, a.to_year + 1):
         lo, hi = f"{y}-{m:02d}-01", f"{y}-{m:02d}-{calendar.monthrange(y, m)[1]:02d}"
         if lo > date.today().isoformat(): break
         if a.months and lo[:7] not in a.months: continue
+        hi = cap_hi(hi)
+        if hi < lo: continue   # open month with nothing in the mirror yet
         mine = con.sql(f"select count(*) from c where d between '{lo}' and '{hi}'").fetchone()[0]
         flg = con.sql(f"select count(*) from c join fl using(comment_id) where c.d between '{lo}' and '{hi}' and {bad}").fetchone()[0]
         nxt = (date.fromisoformat(hi) + timedelta(days=1)).isoformat()
         slack = con.sql(f"select count(*) from c where d in ('{lo}', '{nxt}')").fetchone()[0]
         t = api_total({}, lo, hi)
         diff = (mine - flg) - t
-        res["months"].append({"month": lo[:7], "mirror": mine, "flagged_not_in_api": flg, "mirror_minus_flagged": mine - flg, "api": t, "diff": diff, "boundary_day_rows": slack})
+        res["months"].append({"month": lo[:7], "mirror": mine, "flagged_not_in_api": flg, "mirror_minus_flagged": mine - flg, "api": t, "diff": diff, "boundary_day_rows": slack, "compared_through": hi})
         left = sum(v for k, v in skipped.items() if k.startswith(lo[:7] + "|"))   # negative: short agency-months left alone
         if diff: rows.append({"level": "month", "id": lo[:7], "mirror_minus_flagged": mine - flg, "api": t, "diff": diff, "boundary_day_rows": slack,
                                "reason": "within boundary-day rows (Eastern-date filter vs record stamp)" if abs(diff) <= slack else
                                          "expected: short agency-months left alone (--min-gap)" if abs(diff - left) <= slack else "UNEXPLAINED"})
+hi_all = cap_hi(hi_all)
 old = [l.strip() for l in open(os.path.join(os.path.dirname(__file__), "..", "config", "sample_dockets.txt")) if l.strip()]
 active = [r[0] for r in con.sql(f"select docket_id, count(*) n from c where d between '{lo_all}' and '{hi_all}' and docket_id is not null group by 1 having count(*)>=5").fetchall()]
 rnd = random.Random(int(a.from_year) * 31 + 7)
@@ -62,6 +74,7 @@ for d in oldin + new:
                                      "expected: its agency has short months left alone (--min-gap)" if left - slack <= diff <= slack else "UNEXPLAINED"})
 with open(f"{a.out_dir}/gap_validate_{a.tag}.csv", "w", newline="") as fh:
     w = csv.DictWriter(fh, fieldnames=["level", "id", "mirror_minus_flagged", "api", "diff", "boundary_day_rows", "reason"]); w.writeheader(); w.writerows(rows)
+res["mirror_newest_date"] = _mx; res["open_month_compared_through"] = CAP
 res["old_dockets_in_range"] = len(oldin); res["new_dockets"] = len(new)
 res["months_with_diff"] = sum(1 for m in res["months"] if m["diff"]); res["dockets_with_diff"] = sum(1 for v in res["dockets"].values() if v["diff"])
 res["unexplained"] = sum(1 for r in rows if r["reason"] == "UNEXPLAINED"); res["api_calls"] = regapi.calls()
