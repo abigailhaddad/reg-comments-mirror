@@ -3,7 +3,7 @@
     python3 -I scripts/gap_validate.py --mirror data/next --from-year 2025 --to-year 2026 --tag t1
 
  A. Month totals for every month in the range: API postedDate-filter total vs the mirror's (rows dated in the month, minus rows
-    listed in not_in_api.parquet with status api_record_404/unsampled-with-404-sample). Boundary slack (rows dated the 1st of
+    listed in not_in_api.parquet with status api_record_404, or unsampled where more than half of the agency-month's sample returned 404). Boundary slack (rows dated the 1st of
     the next month, which an Eastern-date filter can count in this month) is reported next to each difference.
  B. Per-docket counts over the range for 40 dockets used in the last validation plus 40 new random ones active in the range.
 Every difference that is not explained is listed in out/gap_validate_<tag>.csv with a reason column. Writes the summary JSON.
@@ -19,7 +19,12 @@ skipped = json.load(open(a.skipped)) if a.skipped and os.path.exists(a.skipped) 
 con = duckdb.connect(); M = f"{a.mirror}/comments.parquet"; F = f"{a.mirror}/not_in_api.parquet"
 con.sql(f"create view c as select comment_id, docket_id, agency_code, substr(posted_date,1,10) d from '{M}'")
 con.sql(f"create view fl as select comment_id, docket_id, month, api_detail_status st from '{F}'") if os.path.exists(F) else con.sql("create view fl as select ''::varchar comment_id, ''::varchar docket_id, ''::varchar month, ''::varchar st where false")
-bad = "(st = 'api_record_404' or st like 'unsampled%')"
+# Rows the mirror holds that the API list did not return are subtracted from the mirror's count when they are believed gone:
+# a detail request returned 404 (api_record_404), or the row was not detail-checked ("unsampled; case sample a/b returned 404",
+# a of b sampled rows from its agency-month returned 404) AND most of that sample returned 404. A sample with no or few 404s
+# means the unchecked rows probably exist (tranche4_2017-2018: 128 unsampled "0/20" rows of DOI-2017-0002 were all found at
+# regulations.gov with the mirror's date), so they stay counted.
+bad = r"(st = 'api_record_404' or (st like 'unsampled%' and try_cast(regexp_extract(st, 'sample (\d+)/(\d+)', 1) as int) * 2 > try_cast(regexp_extract(st, 'sample (\d+)/(\d+)', 2) as int)))"
 # The month still open (today's) is compared only up to the newest date the mirror holds: the mirror is refreshed weekly, so
 # whatever was posted since is legitimately absent (2026-12: 31,529 comments posted 10 Dec or later made the tranche fail with
 # "UNEXPLAINED"). Applied only while the mirror is recent (<= MAX_LAG_DAYS old), so a missed refresh still shows up as UNEXPLAINED
