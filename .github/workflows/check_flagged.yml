@@ -1,0 +1,40 @@
+name: Check flagged rows (one-off)
+
+# 2026-12-13, one-off: tranche4_2017-2018 is held on docket DOI-2017-0002 (-138). 128 mirror rows for that docket were not returned by the
+# API list and were never detail-checked ("unsampled; case sample 0/20 returned 404"). This asks regulations.gov for each one's record
+# and prints the counts. Read-only: GETs to the API and a read of state/pending.tar.gz from the dataset; nothing is written anywhere.
+# Slow on purpose (REG_MAX_PER_HOUR) so it fits beside a running repair run under the same key's hourly limit. Delete after it has run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      docket:
+        description: Docket id
+        default: DOI-2017-0002
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-flagged
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Check the flagged rows
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          REGULATIONS_GOV_API_KEY: ${{ secrets.REGULATIONS_GOV_API_KEY }}
+          MIRROR_REPO: ${{ vars.MIRROR_REPO }}
+          DOCKET: ${{ inputs.docket }}
+          REG_MAX_PER_HOUR: "120"
+          PYTHONUNBUFFERED: "1"
+        run: python scripts/check_flagged.py --repo "$MIRROR_REPO" --docket "$DOCKET"
