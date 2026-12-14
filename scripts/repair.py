@@ -27,6 +27,7 @@ os.environ["GAP_CACHE"] = f"{W}/state/api_cache.jsonl"
 import duckdb, pyarrow as pa, pyarrow.parquet as pq
 from huggingface_hub import HfApi, hf_hub_download, CommitOperationAdd, CommitOperationDelete
 import gap_common as g, update_from_api as u
+from checkpoint_rules import checkpoint_tag, should_checkpoint
 regapi = g.regapi
 hf = HfApi()
 def say(*x): print(time.strftime("%H:%M:%S"), *x, flush=True)
@@ -154,7 +155,7 @@ def checkpoint(t):
     """apply + validate tranche t; upload one commit if it validates"""
     keys_t = [key(ym, ag) for (ym, ag), _ in cases if tr_of(ym) == t]
     yrs = sorted({int(ym[:4]) for (ym, ag), _ in cases if tr_of(ym) == t})
-    tag = f"tranche{t}_{yrs[0]}-{yrs[-1]}"
+    tag = checkpoint_tag(t, yrs, progress["tranches_done"], progress["runs"])
     nxt = f"{W}/next"; shutil.rmtree(nxt, ignore_errors=True)
     os.makedirs(f"{W}/state/reports", exist_ok=True)
     py = [sys.executable, "-I"]
@@ -213,10 +214,11 @@ for t in tranches:
     if all(key(*k) in done or key(*k) in pending_keys() for k, _ in tcases):
         if any(h.startswith(f"tranche{t}_") for h in progress["held"]):
             say(f"tranche {t} is held after a failed validation; not re-checked until reviewed (remove it from held in state/progress.json to retry)")
-        elif f"tranche{t}" not in [x.split("_")[0] for x in progress["tranches_done"]] and time.time() + 35 * 60 < T0 + a.run_minutes * 60 + 300:
-            if checkpoint(t): checkpoints += 1
-        else:
-            say(f"tranche {t} fully pulled; checkpoint deferred to the next run")
+        elif should_checkpoint(t, progress["tranches_done"], [key(*k) for k, _ in tcases], done, pending_keys()):
+            if time.time() + 35 * 60 < T0 + a.run_minutes * 60 + 300:
+                if checkpoint(t): checkpoints += 1
+            else:
+                say(f"tranche {t} fully pulled; checkpoint deferred to the next run (not enough time left in this run)")
     else:
         break                                               # budget exhausted inside this tranche; newer tranches first
 
