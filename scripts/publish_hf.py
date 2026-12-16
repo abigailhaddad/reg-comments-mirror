@@ -27,6 +27,7 @@ for i in range(5):
         if "429" in str(e): time.sleep(30 * 2 ** i); continue
         raise
 print("commit", info.commit_url)
+os.makedirs("out", exist_ok=True)
 open("out/commits.log", "a").write(f"{a.message} | previous {prev} | new {info.oid}\n")
 con = duckdb.connect(); con.sql("INSTALL httpfs; LOAD httpfs")
 con.sql(f"CREATE SECRET hf (TYPE http, BEARER_TOKEN '{get_token()}')")
