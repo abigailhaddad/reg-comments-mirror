@@ -44,12 +44,12 @@ def collect(base: dict, lo: datetime | None = None, hi: datetime | None = None) 
     params = dict(base)
     if lo:
         params["filter[lastModifiedDate][ge]"], params["filter[lastModifiedDate][le]"] = fmt(lo), fmt(hi)
-    rows, total = pages({**params, "sort": "lastModifiedDate"})
+    rows, total = pages({**params, "sort": "lastModifiedDate,documentId"})
     if total <= PAGE * MAXPAGES:
         return rows
     if lo is None:      # find the time span of this set: first and last by lastModifiedDate
         first = datetime.fromisoformat(rows[0]["attributes"]["lastModifiedDate"].replace("Z", "+00:00"))
-        d, _ = regapi.get("comments", {**base, "sort": "-lastModifiedDate", "page[size]": 5})
+        d, _ = regapi.get("comments", {**base, "sort": "-lastModifiedDate,documentId", "page[size]": 5})
         last = datetime.fromisoformat(d["data"][0]["attributes"]["lastModifiedDate"].replace("Z", "+00:00"))
         lo, hi = first - timedelta(seconds=1), last + timedelta(seconds=1)
     if (hi - lo).total_seconds() < 2:
@@ -67,7 +67,7 @@ def day_comments(day: date) -> list[dict]:
     if total == 0:
         return []
     if total <= PAGE * MAXPAGES:
-        rows, _ = pages({**base, "sort": "lastModifiedDate"})
+        rows, _ = pages({**base, "sort": "lastModifiedDate,documentId"})
     else:                                   # split by agency (the API reports the agency list for the day)
         rows = []
         for a in aggs:
